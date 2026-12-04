@@ -232,8 +232,10 @@ const FORMAT_CONFIG = {
   nativeCharts: true,             // bar/line/area/pie/scatter/combo → editable native Excel charts
   chartPolicy: "data",            // charts that cannot be drawn: "skip" | "data" (export their data as a plain table)
   unsupportedAsPicture: true,     // a visual Excel cannot draw goes out as a PICTURE, its data table only as the last resort:
-                                  //   1. Tableau Cloud's own picture of the sheet (exact – maps, polygons, custom visuals; needs
-                                  //      the backend and the workbook auto-loaded from Tableau Cloud), else
+                                  //   1. Tableau Cloud's own picture: the dashboard drawn by Tableau and the visual's zone cut
+                                  //      out of it (hidden sheets too), else the sheet's own picture when it is a published
+                                  //      tab (exact – maps, polygons, custom visuals; needs the backend and the workbook
+                                  //      auto-loaded from Tableau Cloud), else
                                   //   2. Tableau's re-drawn picture of its marks (bar / line / area / circle / square / text), else
                                   //   3. its data as a table. The data also goes to the "Visual Data" sheet, linked from the picture
   visualsAsTables: false,         // default of the panel's "Charts as tables" switch (each workbook / browser remembers its choice)
@@ -9798,7 +9800,7 @@ async function refreshChecks(dashboard) {
 const DEFAULT_BACKEND_URL = "";      // production: the hosted Worker URL, e.g. "https://export-to-excel-backend.<account>.workers.dev"
 const EXTENSION_VERSION = "2.4.0";
 /** which build made an export: shown in the Conversion Report and the panel (old cached files are easy to spot) */
-const EXTENSION_BUILD = "2026-12-04 unsupported visuals as pictures";
+const EXTENSION_BUILD = "2026-12-04 unsupported visuals as pictures, cut from the dashboard";
 console.info(`[Export to Excel] v${EXTENSION_VERSION} · build ${EXTENSION_BUILD}`);
 /** Links shown with the licence status (leave "" to hide). */
 const PRODUCT_LINKS = { buy: "", help: "" };
@@ -11320,21 +11322,113 @@ function pngSize(buffer) {
 }
 
 /**
+ * Tableau Cloud's picture of one published view (a dashboard, or a sheet shown as a tab), through the backend.
+ * @param {string} viewName @param {Array<[string, string]>} pairs vf_… filters @param {number} width @param {number} height
+ * @returns {Promise<{ dataUrl: string, width: number, height: number }>} width/height: the picture's own size
+ */
+async function fetchViewPicture(viewName, pairs, width, height) {
+  const wb = loadedWorkbook();
+  const q = new URLSearchParams([["sheet", viewName], ["width", String(Math.round(width))], ["height", String(Math.round(height))], ...pairs]);
+  const res = await backendFetch(`/workbooks/${encodeURIComponent(wb.id)}/sheet-image?${q.toString()}`);
+  if (!/image\/png/i.test(res.headers.get("content-type") || "")) throw new Error("the backend did not return a picture (backend older than 1.2.0?)");
+  const buffer = await res.arrayBuffer();
+  const size = pngSize(buffer);
+  if (!size) throw new Error("the picture is not a PNG");
+  return { dataUrl: "data:image/png;base64," + bytesToBase64(buffer), width: size.width, height: size.height };
+}
+
+/** the note on what a picture's filters could and could not carry @param {string[]} passed @param {string[]} skipped */
+const filterNote = (passed, skipped) =>
+  [passed.length ? `filters passed on: ${passed.join(", ")}` : "",
+   skipped.length ? `drawn with Tableau's published state for: ${skipped.join(", ")}` : ""].filter(Boolean).join("; ");
+
+/* one picture of each dashboard per export, shared by all its visuals: dashboard name → Promise */
+const DASHBOARD_PICTURES = new Map();
+
+/**
+ * Tableau Cloud's picture of a whole dashboard, drawn at the size the dashboard has here, with the filters of all
+ * its sheets (each field once) and the parameters. Once per dashboard and export.
+ * @returns {Promise<{ dataUrl: string, width: number, height: number, dashW: number, dashH: number, note: string }>}
+ */
+function fetchDashboardPicture(dashboard, sheets) {
+  if (DASHBOARD_PICTURES.has(dashboard.name)) return DASHBOARD_PICTURES.get(dashboard.name);
+  const job = (async () => {
+    const objs = (dashboard.objects || []).filter(o => o && o.position && o.size);
+    // the dashboard's size as drawn here: Tableau's own figure when it has one (padding included), else where the
+    // objects end – the picture is drawn at that size, so the zones' positions match it
+    const extW = Math.round(Math.max(0, ...objs.map(o => (o.position.x || 0) + (o.size.width || 0))));
+    const extH = Math.round(Math.max(0, ...objs.map(o => (o.position.y || 0) + (o.size.height || 0))));
+    const own = dashboard.size || {};
+    const dashW = own.width >= extW && own.width < extW * 1.5 ? Math.round(own.width) : extW;
+    const dashH = own.height >= extH && own.height < extH * 1.5 ? Math.round(own.height) : extH;
+    if (dashW < 50 || dashH < 50) throw new Error("the dashboard's size is unknown");
+    const byKey = new Map(), passed = new Set(), skipped = new Set();
+    for (const ws of sheets) {
+      const f = await sheetPictureFilters(ws, null);
+      f.pairs.forEach(([k, v]) => { if (!byKey.has(k)) byKey.set(k, v); });
+      f.passed.forEach(x => passed.add(x));
+      f.skipped.forEach(x => skipped.add(x));
+    }
+    const params = await sheetPictureFilters(null, dashboard);
+    params.pairs.forEach(([k, v]) => byKey.set(k, v));
+    params.passed.forEach(x => passed.add(x));
+    passed.forEach(x => skipped.delete(x));
+    const pic = await fetchViewPicture(dashboard.name, [...byKey.entries()], dashW, dashH);
+    return { ...pic, dashW, dashH, note: filterNote([...passed], [...skipped]) };
+  })();
+  DASHBOARD_PICTURES.set(dashboard.name, job);
+  return job;
+}
+
+/** an image (data URL) loaded @param {string} dataUrl @returns {Promise<HTMLImageElement>} */
+function loadImage(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("the picture could not be read"));
+    img.src = dataUrl;
+  });
+}
+
+/**
+ * One zone cut out of a dashboard picture. Throws when the cut is blank (nothing drawn there).
+ * @param {{ dataUrl: string, width: number, height: number, dashW: number, dashH: number }} pic
+ * @param {{ x: number, y: number, width: number, height: number }} rect the zone, in dashboard px
+ * @returns {Promise<{ dataUrl: string, width: number, height: number }>} width/height: the cut's own size
+ */
+async function cropDashboardPicture(pic, rect) {
+  const sx = pic.width / pic.dashW, sy = pic.height / pic.dashH;
+  const x = Math.max(0, Math.round(rect.x * sx)), y = Math.max(0, Math.round(rect.y * sy));
+  const w = Math.min(pic.width - x, Math.round(rect.width * sx)), h = Math.min(pic.height - y, Math.round(rect.height * sy));
+  if (w < 4 || h < 4) throw new Error("the zone lies outside the dashboard picture");
+  const img = await loadImage(pic.dataUrl);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("this browser cannot cut pictures");
+  g.drawImage(img, x, y, w, h, 0, 0, w, h);
+  // a blank cut (one colour everywhere: Tableau drew nothing there) is no picture of the visual
+  const px = g.getImageData(0, 0, w, h).data;
+  const step = Math.max(4, Math.floor(px.length / 4 / 4000) * 4);
+  let lo = 255, hi = 0;
+  for (let i = 0; i < px.length; i += step) {
+    const l = (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000;
+    if (l < lo) lo = l;
+    if (l > hi) hi = l;
+  }
+  if (hi - lo < 6) throw new Error("Tableau's picture is blank where the visual sits");
+  return { dataUrl: canvas.toDataURL("image/png"), width: w, height: h };
+}
+
+/**
  * Tableau Cloud's picture of one sheet, through the backend.
  * @returns {Promise<{ dataUrl: string, width: number, height: number, note: string }>} width/height: its own size
  */
 async function fetchSheetPicture(sheetName, ws, dashboard, width, height) {
-  const wb = loadedWorkbook();
   const { pairs, passed, skipped } = await sheetPictureFilters(ws, dashboard);
-  const q = new URLSearchParams([["sheet", sheetName], ["width", String(Math.round(width))], ["height", String(Math.round(height))], ...pairs]);
-  const res = await backendFetch(`/workbooks/${encodeURIComponent(wb.id)}/sheet-image?${q.toString()}`);
-  if (!/image\/png/i.test(res.headers.get("content-type") || "")) throw new Error("the backend did not return a picture (an older backend?)");
-  const buffer = await res.arrayBuffer();
-  const size = pngSize(buffer);
-  if (!size) throw new Error("the picture is not a PNG");
-  const note = [passed.length ? `filters passed on: ${passed.join(", ")}` : "",
-                skipped.length ? `drawn with Tableau's published state for: ${skipped.join(", ")}` : ""].filter(Boolean).join("; ");
-  return { dataUrl: "data:image/png;base64," + bytesToBase64(buffer), width: size.width, height: size.height, note };
+  const pic = await fetchViewPicture(sheetName, pairs, width, height);
+  return { ...pic, note: filterNote(passed, skipped) };
 }
 
 /**
@@ -11343,19 +11437,34 @@ async function fetchSheetPicture(sheetName, ws, dashboard, width, height) {
  * @param {any} dashboard @param {number} width @param {number} height the zone's size in px
  * @returns {Promise<{ dataUrl: string, width: number, height: number, source: string }>} width/height: as placed
  */
-async function renderVisualPicture(visualModel, sheetName, ws, dashboard, width, height) {
+async function renderVisualPicture(visualModel, sheetName, ws, dashboard, width, height, place = {}) {
   const tried = [];
+  // fits a picture of (w × h) into the zone, keeping its proportions
+  const fit = (w, h) => {
+    const scale = Math.min(width / w, height / h);
+    return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+  };
+  if (FORMAT_CONFIG.unsupportedAsPicture && sheetPictureAvailable() && place.rect && place.sheets) {
+    try {
+      const pic = await withTimeout(fetchDashboardPicture(dashboard, place.sheets), SHEET_PICTURE_TIMEOUT_MS,
+                                    "Tableau Cloud's picture of the dashboard");
+      const cut = await cropDashboardPicture(pic, place.rect);
+      return { dataUrl: cut.dataUrl, ...fit(cut.width, cut.height),
+               source: "Tableau Cloud's picture of the dashboard, this visual's zone" + (pic.note ? ` (${pic.note})` : "") };
+    } catch (err) {
+      console.warn(`[Picture] ${sheetName}: no picture from the dashboard – ${err.message}`);
+      tried.push(`dashboard picture: ${err.message}`);
+    }
+  }
   if (FORMAT_CONFIG.unsupportedAsPicture && sheetPictureAvailable()) {
     try {
       const pic = await withTimeout(fetchSheetPicture(sheetName, ws, dashboard, width, height),
                                     SHEET_PICTURE_TIMEOUT_MS, "Tableau Cloud's picture of the sheet");
-      // keep its proportions inside the zone
-      const scale = Math.min(width / pic.width, height / pic.height);
-      return { dataUrl: pic.dataUrl, width: Math.max(1, Math.round(pic.width * scale)), height: Math.max(1, Math.round(pic.height * scale)),
+      return { dataUrl: pic.dataUrl, ...fit(pic.width, pic.height),
                source: "Tableau Cloud's picture of the sheet" + (pic.note ? ` (${pic.note})` : "") };
     } catch (err) {
       console.warn(`[Picture] ${sheetName}: Tableau Cloud picture not available – ${err.message}`);
-      tried.push(`Tableau Cloud picture: ${err.message}`);
+      tried.push(`sheet picture: ${err.message}`);
     }
   }
   if (VISUAL_RENDERERS.imageTypes.has(visualModel.type) && visualModel.metadata.imageApiAvailable) {
@@ -12372,6 +12481,11 @@ function defaultStrategy(spec) {
 
 /** why a visual became a data table, in words a reader of the report understands */
 function fallbackReason(visualModel, semantics, why) {
+  const base = fallbackReasonBase(visualModel, semantics, why);
+  return visualModel.pictureError ? `${base} (no picture: ${visualModel.pictureError})` : base;
+}
+
+function fallbackReasonBase(visualModel, semantics, why) {
   const t = visualModel.type;
   const visual = semantics ? semantics.visual : "";
   if (t === VISUAL_TYPES.MAP || t === VISUAL_TYPES.MAP_FILLED) {
@@ -18344,6 +18458,7 @@ async function writeDashboardSheet(workbook, sheetName, target, ctx) {
 
     // SuperTables (dashboard extension): its datasheet sits in a 1 px zone; it is drawn in the extension's zone
     const dashObjects = reseatSuperTables(fmtModel, dashboard.name, dashboard.objects || []);
+    DASHBOARD_PICTURES.delete(dashboard.name);                 // its Tableau picture: fetched afresh, once, if needed
     const layoutMap = buildLayoutMap(dashObjects, titleMap);
     // a SuperTable's saved view may live in a parameter: its value as Tableau has it now
     let liveParams = null;
@@ -19427,7 +19542,10 @@ setTableVisibleRows(placedItems);
         try {
           // bounded inside: after other dashboards were read through embedded views, Tableau may never answer
           const liveSheet = sheets.find(s => s.name === item.name) || null;
-          const picture = await renderVisualPicture(item.visualModel, item.name, liveSheet, dashboard, imageWidth, imageHeight);
+          const zoneObj = dashObjects.find(o => o && o.type === "worksheet" && o.name === item.name && o.position && o.size);
+          const picture = await renderVisualPicture(item.visualModel, item.name, liveSheet, dashboard, imageWidth, imageHeight, {
+            sheets, rect: zoneObj ? { x: zoneObj.position.x, y: zoneObj.position.y, width: zoneObj.size.width, height: zoneObj.size.height } : null
+          });
           const titleRows = writeGraphicTitle(item);
           const imageId = workbook.addImage({ base64: picture.dataUrl, extension: "png" });
           // a picture is not data: the visual's marks go to the Visual Data sheet too, and the picture links to them
@@ -19449,6 +19567,7 @@ setTableVisibleRows(placedItems);
           item.visualModel.renderer = "data-fallback";
           item.visualModel.status = "warning";
           item.visualModel.statusReason = `no picture (${err.message}) – exported as its data`;
+          item.visualModel.pictureError = err.message;
           // exported as its data: every column, as for any chart that falls back to a table
           item.vm.order = item.vm.cols.map((_, i) => i).filter(i => !/^(latitude|longitude) \(generated\)$/i.test(item.vm.cols[i].name));
           item.vm.cols.forEach(c => { if (!c.label) c.label = c.name; });
