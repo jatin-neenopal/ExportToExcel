@@ -40,16 +40,18 @@
   var teaser = document.getElementById("pro_teaser");
   if (edition === "free" && CFG.proTeaser) {
     teaser.innerHTML = "";
-    teaser.appendChild(document.createTextNode(CFG.proTeaser + " "));
-    teaser.appendChild(linkButton(CFG.proTeaserLink || "Compare", openShowcase));
+    var txt = document.createElement("span");
+    txt.className = "up-text";
+    txt.textContent = CFG.proTeaser;
+    teaser.appendChild(txt);
+    teaser.appendChild(linkButton(CFG.proTeaserLink || "Upgrade", openShowcase));
     teaser.hidden = false;
   }
 
   var engine = document.createElement("script");
   engine.src = "./" + edition + ".js?v=" + encodeURIComponent(CFG.build || "dev");
   engine.onerror = function () {
-    var st = document.getElementById("export_status");
-    if (st) st.textContent = "⚠ The export could not be loaded (" + edition + ".js). Reload the dashboard and try again.";
+    showStatus("error", "The export could not be loaded. Reload the dashboard and try again.");
   };
   document.body.appendChild(engine);
 
@@ -67,12 +69,93 @@
 
   document.getElementById("enterprise_button").addEventListener("click", function () { openShowcase(); });
 
-  /* ── after an export: the Enterprise note (once the button is free again) ── */
+  /* ── plain-word panel ─────────────────────────────────────────────────────
+     The engine writes detailed text into #twb_file_label and #export_status (kept, but hidden). The panel shows
+     the same state in a few plain words: a workbook card (Pro) and one status line under Export. */
+  var ICONS = {
+    ok: '<svg viewBox="0 0 12 12"><path d="M2.5 6.3l2.2 2.2L9.5 3.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    warn: '<svg viewBox="0 0 12 12"><path d="M6 2.5v4.2M6 9.1v.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    error: '<svg viewBox="0 0 12 12"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
+  };
   var exportBtn = document.getElementById("export_button");
+  var rawStatus = document.getElementById("export_status");
+  var statusView = document.getElementById("status_view");
+  var rawLabel = document.getElementById("twb_file_label");
+  var loadBtn = document.getElementById("load_workbook_btn");
+  var loadBtnHtml = loadBtn.innerHTML;
+  var lastFile = "";
+
+  function showStatus(kind, text) {
+    if (!text) { statusView.hidden = true; return; }
+    statusView.setAttribute("data-kind", kind);
+    statusView.querySelector(".st-icon").innerHTML = ICONS[kind] || "";
+    document.getElementById("status_text").textContent = text;
+    statusView.hidden = false;
+  }
+
+  /* the engine's status text → one line: what happened, without the details */
+  function readStatus() {
+    var t = (rawStatus.textContent || "").trim();
+    if (!t) { showStatus("", ""); return; }
+    var saved = t.match(/downloaded as ([^\n·]+?\.xlsx)/);
+    if (saved) { lastFile = saved[1].trim(); showStatus("ok", "Saved as " + lastFile); return; }
+    if (/click 💾 Save Excel file/.test(t)) { showStatus("ok", "Your Excel file is ready: click Save"); return; }
+    var failed = t.match(/Export failed:\s*([^\n]+)/);
+    if (failed) { showStatus("error", "Export failed: " + failed[1]); return; }
+    if (/^Export stopped/.test(t)) { showStatus("warn", edition === "pro" ? "Load the workbook first, then export again" : t.split("\n")[0]); return; }
+    var line = t.split("\n")[0].replace(/^[⚠️✅⏳⛔ℹ️\s]+/u, "");
+    showStatus(exportBtn.disabled ? "busy" : "warn", line);
+  }
+  new MutationObserver(readStatus).observe(rawStatus, { childList: true, characterData: true, subtree: true });
+
+  /* the engine's workbook label → the workbook card (Pro) */
+  function setCard(state, title, sub, button) {
+    var card = document.getElementById("workbook_section");
+    card.setAttribute("data-state", state);
+    card.querySelector(".wb-icon").innerHTML = state === "ready" ? ICONS.ok : (state === "missing" || state === "warn") ? ICONS.warn : "";
+    document.getElementById("wb_title").textContent = title;
+    document.getElementById("wb_sub").textContent = sub;
+    var want = loadBtnHtml.replace(/>[^<]*<\/span>\s*$/, ">" + button + "</span>");
+    if (loadBtn.innerHTML !== want) loadBtn.innerHTML = want;
+  }
+  function readWorkbook() {
+    if (edition !== "pro") return;
+    if (loadBtn.disabled) { setCard("busy", "Loading the workbook…", "Reading its charts, colours and fonts", "Loading…"); return; }
+    var t = (rawLabel.textContent || "").trim();
+    var warn = rawLabel.classList.contains("status-warning");
+    var first = t.split("\n")[0], second = t.split("\n")[1] || "";
+    var file = (first.match(/^(?:✅\s*)?(.+?\.twbx?)\b/i) || [])[1] || "";
+    if (/^No workbook loaded/.test(t) || !t || /^Connecting/.test(t)) { setCard("checking", "Checking for your workbook…", "One moment", "Load workbook"); return; }
+    if (/No workbook loaded/.test(t)) {
+      setCard("missing", "Workbook not loaded", "Load the .twb or .twbx once to get Tableau's charts and colours", "Load workbook"); return;
+    }
+    if (/formatting not available after reload/.test(t)) {
+      setCard("warn", file || "Workbook", "Load it again to get charts and colours", "Load workbook"); return;
+    }
+    if (file && !warn) { setCard("ready", file, "Tableau formatting ready", "Change workbook"); return; }
+    if (file && warn) {
+      setCard("warn", file, /Wrong workbook|not in this workbook|worksheets found/i.test(second)
+        ? "This file doesn't match this dashboard. Choose the right workbook."
+        : shorten(second.replace(/^[⚠️\s]+/u, "") || "This file may not match this dashboard"), "Change workbook");
+      return;
+    }
+    setCard(warn ? "warn" : "checking", shorten(first.replace(/^[⚠️✅⏳⛔\s]+/u, "")), "", "Load workbook");
+  }
+  function shorten(s) { return s.length > 110 ? s.slice(0, 107) + "…" : s; }
+  new MutationObserver(readWorkbook).observe(rawLabel, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(function () {
+    // the engine writes its own words on the button while loading; put ours back
+    readWorkbook();
+  }).observe(loadBtn, { attributes: true, attributeFilter: ["disabled"], childList: true });
+  readWorkbook();
+
+  /* ── after an export: the Enterprise note (once the button is free again) ── */
   var note = document.getElementById("enterprise_note");
   var wasBusy = false;
   new MutationObserver(function () {
     var busy = exportBtn.disabled;
+    if (busy) showStatus("busy", "Exporting…");
+    else readStatus();
     if (wasBusy && !busy && CFG.enterpriseNote && exportedOk()) {
       note.innerHTML = "";
       note.appendChild(document.createTextNode(CFG.enterpriseNote + " "));
@@ -83,8 +166,8 @@
   }).observe(exportBtn, { attributes: true, attributeFilter: ["disabled"] });
 
   function exportedOk() {
-    var st = document.getElementById("export_status");
-    return !!(st && st.textContent && !st.classList.contains("status-warning") && !/fail|stopped/i.test(st.textContent));
+    var t = rawStatus.textContent || "";
+    return /downloaded as|Save Excel file/.test(t) && !/fail|stopped/i.test(t);
   }
 
   /* ── Tableau ready (the engine calls initializeAsync; wait for it instead of initializing twice) ── */

@@ -11,7 +11,7 @@
   <script src="./js/exceljs.min.js"></script>
   <script src="./js/jszip.min.js"></script>
 
-  <!-- Settings, sign-in and the Enterprise showcase (shared with signin.html and showcase.html) -->
+  <!-- Settings, sign-in and the plans showcase (shared with signin.html and showcase.html) -->
   <script src="./js/config.js"></script>
   <script src="./js/email-rules.js"></script>
   <script src="./js/api.js"></script>
@@ -20,73 +20,111 @@
 
   <style>
     :root {
-      --ink: #1c2b26;
-      --ink-soft: #5b6b65;
-      --line: #dfe6e2;
-      --surface: #f6f8f7;
-      --green: #1c7a4d;
-      --green-deep: #145d3b;
-      --leaf: #eaf4ee;
+      --ink: #1b2a22;
+      --muted: #5e6f65;
+      --line: #dce3de;
+      --surface: #f6f9f7;
+      --green: #1e6b45;
+      --green-deep: #17573a;
+      --leaf: #e8f3ec;
+      --amber: #c98a00;
+      --amber-bg: #fff8e6;
+      --red: #b3261e;
+      --pro: #2f6fb3;
+      --pro-bg: #e7f0fa;
     }
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; }
     body {
-      padding: clamp(8px, 5%, 16px);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      font-size: clamp(11px, 3vw, 13px);
+      padding: clamp(10px, 5%, 16px);
+      font-family: Aptos, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      font-size: clamp(12px, 3vw, 13.5px);
       color: var(--ink);
       background: #ffffff;
       line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
     }
     [hidden] { display: none !important; }
     button { font-family: inherit; }
-    label { font-weight: 600; }
+    .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-    .topbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-    .brand { font-weight: 700; }
+    /* ── top bar ── */
+    .topbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .brand { font-weight: 700; font-size: 1.05em; }
     .badge {
-      font-size: 0.78em; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
-      padding: 2px 7px; border-radius: 999px; background: var(--surface); color: var(--ink-soft); border: 1px solid var(--line);
+      font-size: 0.72em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+      padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--muted); border: 1px solid var(--line);
     }
-    .badge.pro { background: var(--leaf); color: var(--green-deep); border-color: #cfe3d6; }
+    .badge.pro { background: var(--pro-bg); color: var(--pro); border-color: #cfe0f3; }
     .link-btn {
-      margin-left: auto; background: none; border: none; padding: 2px 0; color: var(--green); font-weight: 600;
-      font-size: 0.92em; cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+      background: none; border: none; padding: 2px 0; color: var(--green); font-weight: 600;
+      font-size: 0.92em; cursor: pointer; text-decoration: none;
     }
-    .link-btn:hover { color: var(--green-deep); }
+    .link-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .topbar .link-btn { margin-left: auto; }
 
-    .section-title { font-size: 0.85em; font-weight: 600; color: var(--ink-soft); margin-bottom: 5px; }
-    #twb_file_label {
-      font-size: 0.9em; color: var(--ink-soft); background: var(--surface); border: 1px solid var(--line);
-      border-radius: 6px; padding: clamp(5px, 2vw, 8px) 10px; margin-bottom: 8px; word-break: break-all;
-      min-height: 1.6em; display: flex; align-items: center;
-    }
+    /* ── Pro: workbook card ── */
+    .wb-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; background: #fff; transition: background .2s, border-color .2s; }
+    .wb-card[data-state="ready"] { background: #f4faf6; border-color: #b9dcc6; }
+    .wb-card[data-state="missing"], .wb-card[data-state="warn"] { background: var(--amber-bg); border-color: #f0dca6; }
+    .wb-head { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+    .wb-icon { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; }
+    .wb-card[data-state="ready"] .wb-icon { background: var(--green); color: #fff; }
+    .wb-card[data-state="missing"] .wb-icon, .wb-card[data-state="warn"] .wb-icon { background: var(--amber); color: #fff; }
+    .wb-card[data-state="busy"] .wb-icon, .wb-card[data-state="checking"] .wb-icon { border: 2px solid var(--line); border-top-color: var(--green); animation: spin 0.8s linear infinite; }
+    .wb-icon svg { width: 11px; height: 11px; }
+    .wb-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wb-sub { margin: 4px 0 10px 26px; color: var(--muted); font-size: 0.9em; }
     .btn-load {
-      background: #ffffff; color: var(--ink); border: 1px solid var(--line); font-size: 0.95em; font-weight: 500;
-      border-radius: 6px; cursor: pointer; padding: clamp(7px, 2.5vw, 9px) 12px; width: 100%;
-      transition: background 0.15s ease, border-color 0.15s ease;
+      display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+      background: #fff; color: var(--green); border: 1.5px solid var(--green); font-size: 0.95em; font-weight: 600;
+      border-radius: 7px; cursor: pointer; padding: 7px 12px; transition: background 0.15s ease;
     }
-    .btn-load:hover { background: var(--surface); border-color: #c7d1cb; }
+    .btn-load:hover { background: var(--leaf); }
     .btn-load:disabled { opacity: 0.55; cursor: not-allowed; }
-    hr { border: none; border-top: 1px solid var(--line); margin: clamp(10px, 4vw, 14px) 0; }
+    .wb-card[data-state="ready"] .btn-load { border-color: var(--line); color: var(--muted); font-weight: 500; padding: 5px 10px; }
+    .btn-load svg { width: 15px; height: 15px; }
+
+    /* the engine's "Charts as tables" switch */
+    #visuals_as_tables_row { margin: 0 0 10px !important; font-size: 0.9em !important; color: var(--muted); }
+    #visuals_as_tables { accent-color: var(--green); }
+
+    /* ── export ── */
     .btn-export {
-      background: var(--green); color: white; border: none; font-size: 1em; font-weight: 600; border-radius: 6px;
-      cursor: pointer; padding: clamp(9px, 3vw, 12px) 16px; width: 100%; letter-spacing: 0.01em;
+      display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+      background: var(--green); color: white; border: none; font-size: 1em; font-weight: 600; border-radius: 8px;
+      cursor: pointer; padding: clamp(9px, 3vw, 11px) 16px; letter-spacing: 0.01em;
       transition: background 0.15s ease, transform 0.05s ease;
     }
     .btn-export:hover { background: var(--green-deep); }
     .btn-export:active { transform: translateY(1px); }
-    .btn-export:disabled { background: #a9b3af; cursor: not-allowed; }
-    .twb-picker { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-    .twb-picker select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-    #export_status { margin-top: 8px; font-size: 0.85em; color: var(--ink-soft); white-space: pre-line; word-break: break-word; }
-    .status-warning { color: #8a5a00 !important; }
+    .btn-export:disabled { background: #9fb3a8; cursor: progress; }
+    #save_button { background: #fff !important; color: var(--green) !important; border: 1.5px solid var(--green) !important; }
+    #save_button:hover { background: var(--leaf) !important; }
 
-    .note {
-      margin-top: 10px; font-size: 0.85em; color: var(--ink-soft); background: var(--surface);
-      border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px;
+    /* status: one tidy line (the engine's own lines stay hidden) */
+    .status { display: flex; align-items: flex-start; gap: 7px; margin-top: 9px; font-size: 0.9em; color: var(--muted); word-break: break-word; }
+    .status .st-icon { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; }
+    .status .st-icon svg { width: 10px; height: 10px; }
+    .status[data-kind="ok"] { color: var(--green-deep); }
+    .status[data-kind="ok"] .st-icon { background: var(--green); color: #fff; }
+    .status[data-kind="warn"] { color: #8a5a00; }
+    .status[data-kind="warn"] .st-icon { background: var(--amber); color: #fff; }
+    .status[data-kind="error"] { color: var(--red); }
+    .status[data-kind="error"] .st-icon { background: var(--red); color: #fff; }
+    .status[data-kind="busy"] .st-icon { border: 2px solid var(--line); border-top-color: var(--green); animation: spin 0.8s linear infinite; }
+    #export_status, #export_checks, #twb_file_label { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Free: what Pro adds; after an export: Enterprise ── */
+    .upsell {
+      display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 10px 12px;
+      border-radius: 10px; background: var(--pro-bg); color: #24486f; font-size: 0.9em;
     }
-    .note .link-btn { margin-left: 4px; font-size: 1em; }
+    .upsell .up-text { flex: 1 1 auto; }
+    .upsell .link-btn { color: var(--pro); white-space: nowrap; }
+    .note { margin-top: 10px; font-size: 0.85em; color: var(--muted); }
+    .note .link-btn { font-size: 1em; margin-left: 2px; }
   </style>
 </head>
 
@@ -94,24 +132,28 @@
   <div class="topbar">
     <span class="brand">Export to Excel</span>
     <span id="edition_badge" class="badge">Free</span>
-    <button id="enterprise_button" class="link-btn" type="button" title="See what Export to Excel Enterprise adds">Enterprise</button>
+    <button id="enterprise_button" class="link-btn" type="button" title="Compare Free, Pro and Enterprise">Plans</button>
   </div>
 
   <!-- Pro: the workbook gives the export Tableau's colours, fonts and chart types (hidden in Free) -->
-  <div id="workbook_section" hidden>
-    <div class="section-title">Workbook formatting</div>
-    <div id="twb_file_label">Connecting…</div>
-    <button id="load_workbook_btn" class="btn-load" type="button">📁 Load workbook file (.twb / .twbx)</button>
-    <hr />
+  <div id="workbook_section" class="wb-card" data-state="checking" hidden>
+    <div class="wb-head"><span class="wb-icon" aria-hidden="true"></span><span class="wb-title" id="wb_title">Checking for your workbook…</span></div>
+    <div class="wb-sub" id="wb_sub">One moment</div>
+    <button id="load_workbook_btn" class="btn-load" type="button">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 011.5-1.5h3.6l1.6 1.8H16a1.5 1.5 0 011.5 1.5v7.2A1.5 1.5 0 0116 16H4a1.5 1.5 0 01-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      <span id="load_label">Load workbook</span>
+    </button>
+    <!-- written by the engine; shown above in plain words -->
+    <div id="twb_file_label"></div>
   </div>
 
-  <div class="section-title">Export</div>
   <button id="export_button" class="btn-export" type="button"
           title="If you change the file name, keep .xlsx at the end (for example Marketing.xlsx)">Export to Excel</button>
-  <div id="export_status" aria-live="polite"></div>
+  <div id="status_view" class="status" aria-live="polite" hidden><span class="st-icon" aria-hidden="true"></span><span id="status_text"></span></div>
+  <div id="export_status"></div>
 
   <!-- Free: what Pro adds -->
-  <div id="pro_teaser" class="note" hidden></div>
+  <div id="pro_teaser" class="upsell" hidden></div>
   <!-- After an export: Enterprise for every dashboard -->
   <div id="enterprise_note" class="note" hidden></div>
 

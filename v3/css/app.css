@@ -224,11 +224,23 @@ body.zone { background: transparent; overflow: hidden; }
 
 .sc-title {
   margin-top: 16px;
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.005em;
 }
+
+/* Pro and Enterprise cards under the video */
+.sc-plans { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sc-plan { background: var(--paper); border: 1px solid var(--grid); border-radius: 10px; padding: 12px 14px; }
+.sc-plan-enterprise { background: var(--leaf); border-color: #cfe3d6; }
+.sc-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sc-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.sc-chip-pro { background: #e7f0fa; color: #2f6fb3; }
+.sc-chip-enterprise { background: var(--ledger); color: #fff; }
+.sc-plan-price { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.sc-plan-text { margin-top: 8px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.cmp-sub.cmp-mine { color: var(--ledger); font-weight: 700; }
 .sc-intro { margin-top: 8px; color: var(--muted); max-width: 62ch; }
 
 /* Free vs Enterprise table: plan columns, Enterprise as one green band */
@@ -275,6 +287,17 @@ body.zone { background: transparent; overflow: hidden; }
   transition: background-color 0.15s ease;
 }
 .sc-primary:hover { background: var(--ledger-dark); }
+.sc-secondary {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 15px;
+  border: 1.5px solid var(--ledger); border-radius: 6px;
+  background: var(--paper); color: var(--ledger);
+  font-weight: 600; font-size: 14.5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.sc-secondary:hover { background: var(--leaf); }
+.sc-secondary svg { width: 18px; height: 18px; }
 .sc-primary svg { width: 18px; height: 18px; }
 .sc-note { color: var(--muted); font-size: 12.5px; }
 .sc-optout { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; cursor: pointer; }
@@ -395,6 +418,7 @@ select.cf-input { height: 35px; }
   .sc-body { grid-template-columns: 1fr; gap: 18px; padding: 16px; }
   .sc-actions { padding: 12px 16px; }
   .sc-namebox { display: none; }
+  .sc-plans { grid-template-columns: 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {

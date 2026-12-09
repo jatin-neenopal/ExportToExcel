@@ -34,6 +34,7 @@
     play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
     back: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     done: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    bolt: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 2L4 11h5l-1 7 7-9h-5z" fill="currentColor"/></svg>',
     mail: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4.5" width="15" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 5.5l7 5.5 7-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
   };
 
@@ -57,14 +58,14 @@
      "Your plan", and the Enterprise column is one continuous green band. */
   function comparisonHtml(edition) {
     var mine = edition === "pro" ? "pro" : "free";
-    var sub = function (plan, other) { return '<span class="cmp-sub">' + (plan === mine ? "Your plan" : other) + "</span>"; };
+    var sub = function (plan, other) { return '<span class="cmp-sub' + (plan === mine ? " cmp-mine" : "") + '">' + (plan === mine ? "Your plan" : other) + "</span>"; };
     var h = '<table class="cmp">' +
       '<caption class="sr-only">Free, Pro and Enterprise compared</caption>' +
       '<colgroup><col><col class="cmp-col-free"><col class="cmp-col-free"><col class="cmp-col-ent"></colgroup>' +
       "<thead><tr>" +
         '<th scope="col"><span class="sr-only">Feature</span></th>' +
         '<th scope="col" class="cmp-free"><span class="cmp-plan">Free</span>' + sub("free", "") + "</th>" +
-        '<th scope="col" class="cmp-free"><span class="cmp-plan">Pro</span>' + sub("pro", "Coming soon") + "</th>" +
+        '<th scope="col" class="cmp-free"><span class="cmp-plan">Pro</span>' + sub("pro", CFG.plans.pro.short) + "</th>" +
         '<th scope="col" class="cmp-ent"><span class="cmp-plan">Enterprise</span><span class="cmp-sub">Contact us</span></th>' +
       "</tr></thead><tbody>";
     CFG.comparison.forEach(function (r) {
@@ -79,7 +80,7 @@
   }
 
   /* The "Contact us" form, shown in place of the comparison. */
-  var MAX_MESSAGE = 2000;
+  var MAX_MESSAGE = 1950;          // room for the "Interested in: …" line the form adds
 
   function contactFormHtml() {
     var C = CFG.contact;
@@ -142,11 +143,12 @@
    */
   function render(root, opts) {
     var v = CFG.video;
+    var mine = (opts.meta || {}).edition === "pro" ? "pro" : "free";
     var dialog = opts.mode === "dialog";
     root.classList.add("sc", "sc-" + opts.mode);
     root.innerHTML =
       '<div class="sc-bar">' +
-        '<span class="sc-namebox">Enterprise</span>' +
+        '<span class="sc-namebox">' + esc(CFG.nameBox) + "</span>" +
         '<span class="sc-fx" aria-hidden="true">fx</span>' +
         '<span class="sc-formula">' + esc(CFG.formulaText) + "</span>" +
         (dialog
@@ -156,14 +158,14 @@
       '<div class="sc-body">' +
         '<div class="sc-media">' +
           '<div class="sc-video">' +
-            '<video muted loop playsinline preload="auto" poster="' + esc(v.poster) + '" aria-label="Export to Excel Enterprise overview video, no sound">' +
+            '<video muted loop playsinline preload="auto" poster="' + esc(v.poster) + '" aria-label="Export to Excel Pro and Enterprise overview video, no sound">' +
               '<source src="' + esc(v.webm) + '" type="video/webm">' +
               '<source src="' + esc(v.mp4) + '" type="video/mp4">' +
             "</video>" +
             '<button type="button" class="sc-play" data-act="play" aria-label="Play overview video" hidden>' + ICON.play + "</button>" +
           "</div>" +
-          "<h1 class=\"sc-title\">" + esc(CFG.enterpriseName) + "</h1>" +
-          '<p class="sc-intro">' + esc(CFG.intro) + "</p>" +
+          '<h1 class="sc-title">' + esc(CFG.showcaseTitle) + "</h1>" +
+          '<div class="sc-plans">' + planCard("pro", mine) + planCard("enterprise", mine) + "</div>" +
         "</div>" +
         '<div class="sc-panel">' +
           '<div class="sc-compare">' + comparisonHtml((opts.meta || {}).edition) + "</div>" +
@@ -172,8 +174,8 @@
       "</div>" +
       '<div class="sc-actions">' +
         '<div class="sc-cta">' +
-          '<button type="button" class="sc-primary" data-act="contact">' + ICON.mail + "<span>Contact us about Enterprise</span></button>" +
-          '<span class="sc-note">A short form, right here.</span>' +
+          (mine === "pro" ? "" : '<button type="button" class="sc-primary" data-act="get-pro">' + ICON.bolt + "<span>Get Pro</span></button>") +
+          '<button type="button" class="' + (mine === "pro" ? "sc-primary" : "sc-secondary") + '" data-act="contact">' + ICON.mail + "<span>Contact us about Enterprise</span></button>" +
         "</div>" +
         '<div class="sc-side">' +
           '<span class="sc-user" hidden></span>' +
@@ -201,7 +203,13 @@
       var act = el.getAttribute("data-act");
       if (act === "close" && opts.onClose) opts.onClose();
       if (act === "hide" && opts.onHide) opts.onHide();
+      if (act === "get-pro") {
+        if (CFG.pro && CFG.pro.buyUrl) { try { window.open(CFG.pro.buyUrl, "_blank"); } catch (x) { /* ignore */ } }
+        else { setInterest(root, "pro"); showContact(root, true); }
+        if (window.ETEIdentity) window.ETEIdentity.track("get_pro");
+      }
       if (act === "contact") {
+        setInterest(root, "enterprise");
         showContact(root, true);
         if (window.ETEIdentity) window.ETEIdentity.track("contact");
       }
@@ -244,6 +252,24 @@
     playBtn.addEventListener("click", tryPlay);
 
     if (reduce) showPlay(true); else tryPlay();
+  }
+
+  /* One paid plan as a small card under the video: name, price, one sentence. */
+  function planCard(key, mine) {
+    var P = CFG.plans[key];
+    return '<div class="sc-plan sc-plan-' + key + '">' +
+      '<div class="sc-plan-head"><span class="sc-chip sc-chip-' + key + '">' + esc(P.name) + "</span>" +
+        '<span class="sc-plan-price">' + esc(mine === key ? "Your plan" : P.price) + "</span></div>" +
+      '<p class="sc-plan-text">' + esc(P.text) + "</p>" +
+    "</div>";
+  }
+
+  /* The form asks about Pro or about Enterprise: title, lead text, and what goes to sales. */
+  function setInterest(root, which) {
+    var C = CFG.contact;
+    root.setAttribute("data-interest", which);
+    root.querySelector("#cf-title").textContent = which === "pro" ? C.proTitle : C.title;
+    root.querySelector(".cf-lead").textContent = which === "pro" ? C.proLead : C.lead;
   }
 
   /* ── Contact form ────────────────────────────────────────────────────── */
@@ -368,7 +394,9 @@
       var meta = opts.meta || {};
       var data = {
         name: value("name"), email: value("email"), company: value("company"),
-        jobTitle: value("jobTitle"), teamSize: value("teamSize"), message: value("message"),
+        jobTitle: value("jobTitle"), teamSize: value("teamSize"),
+        // sales sees which plan the request is about at the top of the message
+        message: ("Interested in: " + (root.getAttribute("data-interest") === "pro" ? "Pro" : "Enterprise") + "\n\n" + value("message")).trim(),
         website: value("website"),
         context: meta.context || "", tableauVersion: meta.tableauVersion || "",
         plan: meta.edition || "",
